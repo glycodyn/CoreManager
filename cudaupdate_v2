@@ -1,0 +1,37 @@
+NVIDIA DRIVER + CUDA — SHORT VERSION (mannose only). Details: STEPS.txt
+[H] = head node ccbrc      [M] = mannose as root
+
+# 1. Set versions  [H] and [M]
+DRV=<DRV>          # >= 595.71.05
+CUDA=<CUDA>        # e.g. 13.2.x
+
+# 2. Download installers  [H]
+cd /software/src/cuda
+wget https://us.download.nvidia.com/XFree86/Linux-x86_64/$DRV/NVIDIA-Linux-x86_64-$DRV.run
+wget <cuda runfile link from developer.nvidia.com/cuda-downloads>
+sha256sum NVIDIA-Linux-x86_64-$DRV.run cuda_${CUDA}_*_linux.run
+
+# 3. Block kernel updates  [M]
+cp -p /etc/dnf/dnf.conf /etc/dnf/dnf.conf.bak-$(date +%F)
+grep -n exclude /etc/dnf/dnf.conf            # expect nothing
+echo 'exclude=kernel* kmod-nvidia* nvidia-driver*' >> /etc/dnf/dnf.conf
+dnf check-update 'kernel*'                   # expect nothing
+systemctl is-enabled dnf-automatic.timer     # expect disabled / not found
+
+# 4. Check the initramfs  [M]
+lsinitrd | grep -i nvidia                    # nvidia*.ko listed -> dracut -f in step 8
+
+# 5. Drain mannose  [H]
+sudo scontrol update nodename=mannose state=drain reason="nvidia driver update"
+squeue -w mannose                            # wait until empty
+
+# 6. Reboot on old driver  [M]  (optional)
+reboot
+uname -r; nvidia-smi; ls -l /dev/nvidia0 /dev/nvidia1
+
+# 7. Free the GPUs  [M]  (from ssh)
+systemctl stop slurmd
+systemctl isolate multi-user.target
+systemctl is-active gdm                      # inactive
+modprobe -r nvidia_drm nvidia_modeset nvidia_uvm nvidia
+lsmod | grep -E '^nvidia'                    # expect nothing
