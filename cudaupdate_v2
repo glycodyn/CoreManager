@@ -1,10 +1,3 @@
-NVIDIA DRIVER + CUDA — SHORT VERSION (mannose only). Details: STEPS.txt
-[H] = head node ccbrc      [M] = mannose as root
-
-# 1. Set versions  [H] and [M]
-DRV=<DRV>          # >= 595.71.05
-CUDA=<CUDA>        # e.g. 13.2.x
-
 # 2. Download installers  [H]
 cd /software/src/cuda
 wget https://us.download.nvidia.com/XFree86/Linux-x86_64/$DRV/NVIDIA-Linux-x86_64-$DRV.run
@@ -35,3 +28,61 @@ systemctl isolate multi-user.target
 systemctl is-active gdm                      # inactive
 modprobe -r nvidia_drm nvidia_modeset nvidia_uvm nvidia
 lsmod | grep -E '^nvidia'                    # expect nothing
+
+# 8. Install new driver  [M]
+sh /software/src/cuda/NVIDIA-Linux-x86_64-$DRV.run --check
+sh /software/src/cuda/NVIDIA-Linux-x86_64-550.76.run --check
+sh /software/src/cuda/NVIDIA-Linux-x86_64-$DRV.run --silent --no-questions --kernel-module-type=proprietary
+tail -30 /var/log/nvidia-installer.log
+nvidia-smi
+# dracut -f                                  # only if step 4 listed nvidia*.ko
+
+# 9. Reboot and verify  [M]
+reboot
+uname -r                                     # unchanged
+nvidia-smi                                   # new version, 2 GPUs
+ls -l /dev/nvidia0 /dev/nvidia1 /dev/nvidiactl
+dmesg | grep -iE 'nvrm|nvidia' | tail
+
+# 10. Install devnodes unit  [M]
+cp /home/sushil/05.MY_AGENT/nvidia_update/nvidia-devnodes.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now nvidia-devnodes.service
+ls -l /dev/nvidia*
+
+# 11. Resume the node  [M] then [H]
+systemctl restart slurmd                     # [M]
+sudo scontrol update nodename=mannose state=resume     # [H]
+sinfo -N -n mannose                          # [H]
+
+# 12. Test old software  [H]
+srun -w mannose --gres=gpu:1 --time=10 nvidia-smi
+# submit amber / gromacs / namd / boltz / complexa / boltzgen jobs with: #SBATCH -w mannose
+
+# 13. Test RD4-Proteina  [H]
+# copy /software/apps/RD4-Proteina/test/run_rd4P.sh, set:
+#SBATCH -w mannose --gres=gpu:RTX3080:1
+
+# 14. Pin cuda default  [H]
+printf '#%%Module\nset ModulesVersion "12.4.1"\n' | sudo tee /software/modulefiles/cuda/.version
+
+# 15. Install CUDA toolkit  [H]  (as sushil)
+ls /software/apps/cuda/$CUDA                 # must not exist
+sh /software/src/cuda/cuda_${CUDA}_*_linux.run --silent --toolkit --installpath=/software/apps/cuda/$CUDA --no-man-page --no-opengl-libs --no-drm
+/software/apps/cuda/$CUDA/bin/nvcc --version
+
+# 16. Add cuda module  [H]
+cd /software/modulefiles/cuda
+sudo cp 12.4.1 $CUDA
+sudo vi $CUDA      # cudaversion -> $CUDA ; root -> /software/apps/cuda/$cudaversion ; help text
+module -t avail cuda                         # 12.4.1 still default
+module load cuda/$CUDA; which nvcc; module purge
+
+# ROLLBACK  [H] then [M]
+sudo scontrol update nodename=mannose state=drain reason="driver rollback"     # [H]
+systemctl stop slurmd
+systemctl isolate multi-user.target
+modprobe -r nvidia_drm nvidia_modeset nvidia_uvm nvidia
+sh /software/src/cuda/NVIDIA-Linux-x86_64-550.76.run --silent --no-questions
+reboot                                       # then steps 9 and 11
+
