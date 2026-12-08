@@ -1,3 +1,7 @@
+DRV=<DRV>          # >= 595.71.05
+CUDA=<CUDA>        # e.g. 13.2.x
+
+
 # 2. Download installers  [H]
 cd /software/src/cuda
 wget https://us.download.nvidia.com/XFree86/Linux-x86_64/$DRV/NVIDIA-Linux-x86_64-$DRV.run
